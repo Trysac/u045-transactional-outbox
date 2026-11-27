@@ -1,7 +1,6 @@
 # transactional-outbox
 
-[![PyPI version](https://img.shields.io/pypi/v/trysac-transactional-outbox)](https://pypi.org/project/trysac-transactional-outbox/)
-[![License: MIT](https://img.shields.io/pypi/l/trysac-transactional-outbox)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/Trysac/u045-transactional-outbox/actions/workflows/ci.yml/badge.svg)](https://github.com/Trysac/u045-transactional-outbox/actions/workflows/ci.yml)
 
 Transactional outbox: enqueue events in the caller's database transaction and relay them at least once with leases, jittered backoff and dead-lettering
@@ -20,10 +19,12 @@ client and supports only the standard library `sqlite3` module.
 
 ## Install
 
+Not published to PyPI yet. Install it from GitHub:
+
 ```sh
-pip install trysac-transactional-outbox
+pip install "git+https://github.com/Trysac/u045-transactional-outbox"
 # or
-uv add trysac-transactional-outbox
+uv add "git+https://github.com/Trysac/u045-transactional-outbox"
 ```
 
 Requires Python 3.10 or newer. No runtime dependencies.
