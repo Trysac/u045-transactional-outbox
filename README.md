@@ -8,8 +8,15 @@ Transactional outbox: enqueue events in the caller's database transaction and re
 
 ## Problem
 
-Describe in two or three sentences the concrete problem this utility solves, who hits it, and what
-they do today without it. Replace this paragraph when the first real feature lands.
+A service that writes to its database and then publishes a message to a broker can lose the message
+or send one for a change that was rolled back, because the two writes are not atomic. Teams usually
+publish after commit and hope, or build an outbox table and a polling relay by hand for each
+service. This package provides that outbox on SQLite: `SqliteOutboxStore.enqueue` inserts the event
+on the caller's own connection, so it commits or rolls back together with the business data, and
+`Relay` claims due events under a lease, hands them to your `Publisher` in sequence order and
+retries failures with jittered exponential backoff until they are published or marked dead.
+Delivery is at least once, so consumers must deduplicate on `event_id`; the package ships no broker
+client and supports only the standard library `sqlite3` module.
 
 ## Install
 
@@ -24,16 +31,51 @@ Requires Python 3.10 or newer. No runtime dependencies.
 ## Usage
 
 ```python
-import transactional_outbox
+import sqlite3
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
 
-# normalize() trims surrounding whitespace and lower-cases the text.
-print(transactional_outbox.normalize("  Hello World "))  # -> "hello world"
+from transactional_outbox import OutboxEvent, Relay, SqliteOutboxStore
 
-# Blank input is rejected explicitly instead of returning an empty string.
-try:
-    transactional_outbox.normalize("   ")
-except ValueError as exc:
-    print(f"rejected: {exc}")
+
+class ListPublisher:
+    """Stands in for a broker client; raise from publish() to signal a failure."""
+
+    def __init__(self) -> None:
+        self.sent: list[OutboxEvent] = []
+
+    def publish(self, event: OutboxEvent) -> None:
+        self.sent.append(event)
+
+
+def clock() -> datetime:
+    return datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    path = str(Path(tmp) / "app.db")
+    store = SqliteOutboxStore(path, clock=clock)
+    conn = sqlite3.connect(path)
+    store.create_schema(conn)
+    conn.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY)")
+
+    # The order row and its event commit in one transaction.
+    with conn:
+        conn.execute("INSERT INTO orders (id) VALUES (1)")
+        store.enqueue(conn, "orders.created", {"order_id": 1}, key="order-1")
+
+    # A rolled-back transaction leaves no event behind.
+    conn.execute("INSERT INTO orders (id) VALUES (2)")
+    store.enqueue(conn, "orders.created", {"order_id": 2}, key="order-2")
+    conn.rollback()
+    conn.close()
+
+    publisher = ListPublisher()
+    stats = Relay(store, publisher, clock=clock).relay_once()
+    print(f"published={stats.published}")  # published=1
+    sent = [f"{e.topic}:{e.payload['order_id']}" for e in publisher.sent]
+    print(",".join(sent))  # orders.created:1
 ```
 
 ## Documentation
